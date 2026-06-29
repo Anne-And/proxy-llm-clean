@@ -1,0 +1,60 @@
+version: "3.9"
+
+services:
+
+  # ── Redis (PII Vault storage) ─────────────────────────────────────────────
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    command: redis-server --save 60 1 --loglevel warning
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  # ── FastAPI Proxy ──────────────────────────────────────────────────────────
+  proxy:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    environment:
+      - REDIS_URL=redis://redis:6379/0
+      - UPSTREAM_URL=${UPSTREAM_URL:-https://api.openai.com/v1/chat/completions}
+      - BLOCK_THRESHOLD=${BLOCK_THRESHOLD:-0.85}
+      - MASK_THRESHOLD=${MASK_THRESHOLD:-0.50}
+      - LOG_LEVEL=${LOG_LEVEL:-info}
+    env_file:
+      - .env
+    depends_on:
+      redis:
+        condition: service_healthy
+    volumes:
+      - audit_data:/app/audit
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  # ── Streamlit Dashboard (Person 4) ────────────────────────────────────────
+  # dashboard:
+  #   build:
+  #     context: ./dashboard
+  #   ports:
+  #     - "8501:8501"
+  #   environment:
+  #     - PROXY_URL=http://proxy:8000
+  #   depends_on:
+  #     - proxy
+
+volumes:
+  redis_data:
+  audit_data:
